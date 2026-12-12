@@ -1,0 +1,88 @@
+---
+- name: Развернуть сервис расчёта доставки
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_host: "{{ lookup('ansible.builtin.env', 'DEPLOY_HOST') }}"
+    ansible_user: "{{ lookup('ansible.builtin.env', 'DEPLOY_USER') }}"
+    image_ref: "{{ lookup('ansible.builtin.env', 'DEPLOY_IMAGE') }}"
+  tasks:
+    - name: Проверить ссылку на образ
+      ansible.builtin.assert:
+        that:
+          - image_ref is match('^ghcr\\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$')
+
+    - name: Проверить наличие образа
+      community.docker.docker_image_info:
+        name: "{{ image_ref }}"
+      register: local_image
+
+    - name: Скачать опубликованный образ
+      when: local_image.images | length == 0
+      block:
+        - name: Подготовить временный каталог для авторизации
+          ansible.builtin.tempfile:
+            state: directory
+          register: registry_config
+
+        - name: Войти в реестр
+          ansible.builtin.command:
+            argv:
+              - docker
+              - --config
+              - "{{ registry_config.path }}"
+              - login
+              - ghcr.io
+              - -u
+              - "{{ lookup('ansible.builtin.env', 'GITHUB_ACTOR') }}"
+              - --password-stdin
+            stdin: "{{ lookup('ansible.builtin.env', 'REGISTRY_TOKEN') }}"
+          no_log: true
+
+        - name: Загрузить образ по digest
+          ansible.builtin.command:
+            argv:
+              - docker
+              - --config
+              - "{{ registry_config.path }}"
+              - pull
+              - "{{ image_ref }}"
+
+      always:
+        - name: Удалить временные данные авторизации
+          ansible.builtin.file:
+            path: "{{ registry_config.path }}"
+            state: absent
+          when: registry_config.path is defined
+
+    - name: Запустить сервис на сервере
+      community.docker.docker_container:
+        name: parcel-rate
+        image: "{{ image_ref }}"
+        pull: never
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - '127.0.0.1:8080:8080'
+
+    - name: Проверить расчёт тарифа
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/api/shipping?grams=1500&zone=remote
+        status_code: 200
+      register: quote
+      until: quote.status | default(-1) == 200
+      retries: 10
+      delay: 2
+
+    - name: Проверить обработку неверного веса
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/api/shipping?grams=0&zone=local
+        status_code: 400
+      register: invalid
+
+    - name: Подтвердить результаты запросов
+      ansible.builtin.assert:
+        that:
+          - quote.json.priceRub == 390
+          - invalid.json.error == 'invalid_shipping_parameters'
+        success_msg: API вернул 390 рублей, неверный вес получил HTTP 400.

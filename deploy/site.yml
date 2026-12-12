@@ -5,6 +5,7 @@
   vars:
     ansible_host: "{{ lookup('ansible.builtin.env', 'DEPLOY_HOST') }}"
     ansible_user: "{{ lookup('ansible.builtin.env', 'DEPLOY_USER') }}"
+    ansible_ssh_use_tty: false
     image_ref: "{{ lookup('ansible.builtin.env', 'DEPLOY_IMAGE') }}"
   tasks:
     - name: Проверить ссылку на образ

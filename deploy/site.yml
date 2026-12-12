@@ -70,6 +70,8 @@
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/api/shipping?grams=1500&zone=remote
         status_code: 200
+        use_proxy: false
+        timeout: 5
       register: quote
       until: quote.status | default(-1) == 200
       retries: 10
@@ -79,6 +81,8 @@
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/api/shipping?grams=0&zone=local
         status_code: 400
+        use_proxy: false
+        timeout: 5
       register: invalid
 
     - name: Подтвердить результаты запросов

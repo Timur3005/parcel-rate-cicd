@@ -52,10 +52,17 @@ jobs:
       - name: Поиск секретов — Gitleaks
         if: "!cancelled()"
         run: |
-          docker run --rm -v "$PWD:/repo" -e GIT_CONFIG_COUNT=1 \
+          raw_report=$(mktemp -d)
+          trap 'rm -rf "$raw_report"' EXIT
+          scan_result=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$raw_report:/scan" -e GIT_CONFIG_COUNT=1 \
             -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
             zricethezav/gitleaks:v8.30.1 git /repo \
-            --redact --report-format json --report-path /repo/reports/gitleaks.json
+            --redact --report-format json --report-path /scan/gitleaks.json || scan_result=$?
+          if [[ -f "$raw_report/gitleaks.json" ]]; then
+            jq 'map({RuleID, StartLine, EndLine, Commit})' "$raw_report/gitleaks.json" > reports/gitleaks.json
+          fi
+          exit "$scan_result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

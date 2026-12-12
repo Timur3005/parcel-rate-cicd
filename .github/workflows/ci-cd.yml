@@ -31,10 +31,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Модульные тесты и зависимости
+      - name: Модульные тесты
         run: |
           mkdir -p reports
           mvn -B --no-transfer-progress verify | tee reports/maven.log
+      - name: Ведомость Maven-зависимостей
+        id: sbom
+        if: "!cancelled()"
+        run: |
+          mkdir -p reports
           mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom -DincludeTestScope=true
           jq -e '(.components | length) > 1' target/bom.json
           cp target/bom.json reports/dependencies.json
@@ -45,7 +50,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep scan \
             --config p/java --metrics off --error --json-output reports/semgrep.json src/main
       - name: SCA — Trivy
-        if: "!cancelled()"
+        if: "!cancelled() && steps.sbom.outcome == 'success'"
         run: |
           docker run --rm -v "$PWD:/project" aquasec/trivy:0.77.0 sbom \
             --exit-code 1 --format json --output /project/reports/trivy.json /project/reports/dependencies.json
